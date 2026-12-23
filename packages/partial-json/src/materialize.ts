@@ -6,6 +6,7 @@ import type { JsonNode } from './types';
  * below it changed, so a parent compares entries instead of its whole subtree.
  */
 interface CacheEntry {
+  readonly node: JsonNode;
   /**
    * Null for `null` and booleans: completing one changes no value, so it must
    * not give the containers around it a new reference.
@@ -14,7 +15,7 @@ interface CacheEntry {
   /** The text or literal of a primitive. */
   readonly source: unknown;
   readonly keys: readonly string[];
-  readonly children: readonly CacheEntry[];
+  children: readonly CacheEntry[];
   readonly value: unknown;
 }
 
@@ -31,6 +32,29 @@ function sourceOf(node: JsonNode): unknown {
     default:
       return null;
   }
+}
+
+/** The same content under two different nodes, as a repeated key can produce. */
+function equal(a: CacheEntry, b: CacheEntry): boolean {
+  return (
+    a === b ||
+    (a.node.type === b.node.type &&
+      a.status === b.status &&
+      a.source === b.source &&
+      a.children.length === b.children.length &&
+      a.keys.every((key, i) => key === b.keys[i]) &&
+      a.children.every((child, i) => equal(child, b.children[i])))
+  );
+}
+
+/**
+ * A new entry for the same node is always a change, so whole subtrees are
+ * compared only when one node took the place of another.
+ */
+function unchanged(before: CacheEntry, after: CacheEntry): boolean {
+  return (
+    before === after || (before.node !== after.node && equal(before, after))
+  );
 }
 
 function visit(node: JsonNode): CacheEntry {
@@ -50,10 +74,13 @@ function visit(node: JsonNode): CacheEntry {
     previous.status === status &&
     previous.source === source &&
     previous.children.length === children.length &&
-    children.every((child, i) => child === previous.children[i]) &&
+    children.every((child, i) => unchanged(previous.children[i], child)) &&
     keys.every((key, i) => key === previous.keys[i])
-  )
+  ) {
+    // Keep the value and its reference. Remember which nodes hold it now.
+    previous.children = children;
     return previous;
+  }
 
   let value: unknown;
   switch (node.type) {
@@ -81,7 +108,7 @@ function visit(node: JsonNode): CacheEntry {
     default:
       value = source;
   }
-  const entry: CacheEntry = { status, source, keys, children, value };
+  const entry: CacheEntry = { node, status, source, keys, children, value };
   cache.set(node, entry);
   return entry;
 }

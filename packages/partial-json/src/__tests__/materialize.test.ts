@@ -156,6 +156,20 @@ describe('materialize', () => {
     expect(after).toBe(before);
   });
 
+  it('keeps references when a repeated key brings an equal value', () => {
+    const parser = createPartialJsonParser();
+    parser.push('{"x":{"a":{"b":[1]},');
+    const before = materialize(parser.root!) as Record<string, unknown>;
+    parser.push('"a":{"b":[1]},');
+    expect(materialize(parser.root!)).toBe(before);
+    expect(materialize(parser.root!)).toBe(before);
+
+    parser.push('"a":{"b":[2]}}}');
+    const after = materialize(parser.root!) as Record<string, unknown>;
+    expect(after).toEqual({ x: { a: { b: [2] } } });
+    expect(after).not.toBe(before);
+  });
+
   it('reads each node once, however deep it is nested', () => {
     const parser = createPartialJsonParser();
     const depth = 500;
