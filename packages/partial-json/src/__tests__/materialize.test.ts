@@ -145,4 +145,45 @@ describe('materialize', () => {
       expect(items2).not.toBe(items1);
     });
   });
+
+  it('keeps references when only a null or false finishes', () => {
+    const parser = createPartialJsonParser();
+    parser.push('{"a":[f');
+    const before = materialize(parser.root!) as Record<string, unknown>;
+    parser.push('alse');
+    const after = materialize(parser.root!) as Record<string, unknown>;
+    expect(after).toEqual({ a: [false] });
+    expect(after).toBe(before);
+  });
+
+  it('keeps references when a repeated key brings an equal value', () => {
+    const parser = createPartialJsonParser();
+    parser.push('{"x":{"a":{"b":[1]},');
+    const before = materialize(parser.root!) as Record<string, unknown>;
+    parser.push('"a":{"b":[1]},');
+    expect(materialize(parser.root!)).toBe(before);
+    expect(materialize(parser.root!)).toBe(before);
+
+    parser.push('"a":{"b":[2]}}}');
+    const after = materialize(parser.root!) as Record<string, unknown>;
+    expect(after).toEqual({ x: { a: { b: [2] } } });
+    expect(after).not.toBe(before);
+  });
+
+  it('reads each node once, however deep it is nested', () => {
+    const parser = createPartialJsonParser();
+    const depth = 500;
+    parser.push('['.repeat(depth) + '"x"' + ']'.repeat(depth));
+    let node = parser.root!;
+    while (node.type === 'array') node = node.children[0];
+    let reads = 0;
+    Object.defineProperty(node, 'value', {
+      get() {
+        reads += 1;
+        return 'x';
+      },
+    });
+    materialize(parser.root!);
+    expect(reads).toBe(1);
+  });
 });
