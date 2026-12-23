@@ -1,4 +1,5 @@
 import type { InternalState } from "./types";
+import { edit } from "./internals";
 import {
   handleValue,
   handleStringValue,
@@ -16,8 +17,11 @@ export function pushInternal(
   state: InternalState,
   chunk: string,
 ): InternalState {
-  if (state.error) return state;
+  if (state.error || chunk.length === 0) return state;
+  return edit(state, (draft) => consume(draft, chunk));
+}
 
+function consume(state: InternalState, chunk: string): InternalState {
   let s = state;
   let pos = 0;
 

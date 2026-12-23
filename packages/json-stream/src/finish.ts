@@ -1,6 +1,7 @@
 import type { InternalState } from "./types";
 import {
   closePrimitive,
+  edit,
   toErrorState,
   afterValue,
   INCOMPLETE_NUMBER_RE,
@@ -38,7 +39,7 @@ export function finishInternal(state: InternalState): InternalState {
           );
         }
         const value = parseFloat(buf);
-        const s1 = closePrimitive(s, nodeId, value);
+        const s1 = edit(s, (draft) => closePrimitive(draft, nodeId, value));
         const { mode, complete } = afterValue(s1.stack);
         s = { ...s1, mode, complete };
         break;

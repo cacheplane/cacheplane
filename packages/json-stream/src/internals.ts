@@ -1,6 +1,7 @@
 import type {
   AstNode,
   ArrayNode,
+  Draft,
   InternalState,
   JsonValue,
   ObjectNode,
@@ -19,15 +20,42 @@ export const INCOMPLETE_NUMBER_RE =
 
 // --- Node operations ---
 
+/**
+ * Run `work` with one shared copy of the node list and rebuild each changed
+ * container once at the end, so the cost of a chunk does not multiply with
+ * the number of nodes. The given state and its nodes are never modified.
+ */
+export function edit(
+  state: InternalState,
+  work: (state: InternalState) => InternalState,
+): InternalState {
+  const draft: Draft = { nodes: null, owned: new Set(), dirty: new Set() };
+  const result = work({ ...state, draft });
+  // A child always has a higher id than the container it was opened in, so
+  // descending order rebuilds children before the containers around them.
+  if (draft.nodes) {
+    for (const id of [...draft.dirty].sort((a, b) => b - a))
+      draft.nodes[id] = recomputeContainerValue(draft.nodes[id], draft.nodes);
+  }
+  delete result.draft;
+  return result;
+}
+
+/** The node list this call may write to. */
+function writable(state: InternalState): AstNode[] {
+  const draft = state.draft as Draft;
+  return (draft.nodes ??= state.nodes.slice());
+}
+
+/** Replace one node. The state must come from `edit`. */
 export function replaceNode(
-  nodes: AstNode[],
+  state: InternalState,
   id: number,
   node: AstNode,
-): AstNode[] {
-  if (nodes[id] === node) return nodes;
-  const next = nodes.slice();
-  next[id] = node;
-  return next;
+): InternalState {
+  const nodes = writable(state);
+  nodes[id] = node;
+  return { ...state, nodes };
 }
 
 export function createStreamError(
@@ -135,21 +163,14 @@ export function recomputeContainerValue(
   return node;
 }
 
-export function propagateResolved(
-  nodes: AstNode[],
-  startParentId: number | null,
-): AstNode[] {
-  let nextNodes = nodes;
-  let currentId = startParentId;
-  while (currentId !== null) {
-    const current = nextNodes[currentId];
-    const updated = recomputeContainerValue(current, nextNodes);
-    if (updated !== current) {
-      nextNodes = replaceNode(nextNodes, currentId, updated);
-    }
-    currentId = updated.parentId;
+/** Mark a container and everything around it for one rebuild in `edit`. */
+function markDirty(state: InternalState, startId: number | null): void {
+  const { dirty } = state.draft as Draft;
+  let id = startId;
+  while (id !== null && !dirty.has(id)) {
+    dirty.add(id);
+    id = state.nodes[id].parentId;
   }
-  return nextNodes;
 }
 
 // --- Node lifecycle ---
@@ -169,6 +190,21 @@ export function openNode(
         state,
         "TRAILING_CONTENT",
         "Unexpected value after root",
+      ),
+      nodeId: -1,
+    };
+  }
+
+  if (
+    parentId !== null &&
+    state.nodes[parentId].kind === "object" &&
+    (state.pendingKey === null || state.pendingKeyOwner !== parentId)
+  ) {
+    return {
+      state: toErrorState(
+        state,
+        "INVALID_SYNTAX",
+        "Missing key before value in object",
       ),
       nodeId: -1,
     };
@@ -225,36 +261,32 @@ export function openNode(
       break;
   }
 
-  let nodes = state.nodes.slice();
+  const nodes = writable(state);
   nodes[id] = node;
   let { stack, pendingKey, pendingKeyOwner } = state;
 
   if (parentId !== null) {
-    const parent = nodes[parentId];
-    if (parent.kind === "array") {
-      const children = parent.children.concat(id);
-      const updated = { ...parent, children };
-      nodes = replaceNode(nodes, parentId, updated);
-      nodes = propagateResolved(nodes, parentId);
-    } else if (parent.kind === "object") {
-      if (pendingKey === null || pendingKeyOwner !== parentId) {
-        return {
-          state: toErrorState(
-            state,
-            "INVALID_SYNTAX",
-            "Missing key before value in object",
-          ),
-          nodeId: -1,
-        };
-      }
-      const keys = parent.keys.concat(pendingKey);
-      const children = parent.children.concat(id);
-      const updated = { ...parent, keys, children };
-      nodes = replaceNode(nodes, parentId, updated);
-      nodes = propagateResolved(nodes, parentId);
+    const { owned } = state.draft as Draft;
+    let parent = nodes[parentId] as ArrayNode | ObjectNode;
+    if (!owned.has(parentId)) {
+      parent =
+        parent.kind === "object"
+          ? {
+              ...parent,
+              keys: parent.keys.slice(),
+              children: parent.children.slice(),
+            }
+          : { ...parent, children: parent.children.slice() };
+      nodes[parentId] = parent;
+      owned.add(parentId);
+    }
+    if (parent.kind === "object") {
+      parent.keys.push(pendingKey as string);
       pendingKey = null;
       pendingKeyOwner = null;
     }
+    parent.children.push(id);
+    markDirty({ ...state, nodes }, parentId);
   }
 
   if (kind === "array" || kind === "object") {
@@ -281,21 +313,22 @@ export function closePrimitive(
   value: null | boolean | number | string,
 ): InternalState {
   const node = state.nodes[nodeId];
-  const updated = { ...node, status: "complete" as const, value } as AstNode;
-  let nodes = replaceNode(state.nodes, nodeId, updated);
-  nodes = propagateResolved(nodes, updated.parentId);
-  return { ...state, nodes };
+  markDirty(state, node.parentId);
+  return replaceNode(state, nodeId, {
+    ...node,
+    status: "complete",
+    value,
+  } as AstNode);
 }
 
 export function closeContainer(
   state: InternalState,
   nodeId: number,
 ): InternalState {
-  const node = state.nodes[nodeId];
-  const updated = { ...node, status: "complete" as const } as AstNode;
-  let nodes = replaceNode(state.nodes, nodeId, updated);
-  nodes = propagateResolved(nodes, updated.parentId);
-  return { ...state, nodes };
+  return replaceNode(state, nodeId, {
+    ...state.nodes[nodeId],
+    status: "complete",
+  });
 }
 
 // --- String helpers ---
@@ -308,10 +341,12 @@ export function appendStringFragment(
     if (state.currentNodeId === null) return state;
     const node = state.nodes[state.currentNodeId] as StringNode;
     const nextBuffer = node.buffer + fragment;
-    const updated = { ...node, buffer: nextBuffer, value: nextBuffer };
-    let nodes = replaceNode(state.nodes, state.currentNodeId, updated);
-    nodes = propagateResolved(nodes, updated.parentId);
-    return { ...state, nodes };
+    markDirty(state, node.parentId);
+    return replaceNode(state, state.currentNodeId, {
+      ...node,
+      buffer: nextBuffer,
+      value: nextBuffer,
+    });
   }
   return { ...state, keyBuffer: state.keyBuffer + fragment };
 }

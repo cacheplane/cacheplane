@@ -1,4 +1,4 @@
-import type { InternalState } from "./types";
+import type { AstNode, InternalState } from "./types";
 import {
   advancePosition,
   afterValue,
@@ -6,6 +6,7 @@ import {
   closeContainer,
   closePrimitive,
   openNode,
+  replaceNode,
   toErrorState,
   NUMBER_RE,
 } from "./internals";
@@ -42,10 +43,10 @@ export function handleValue(
     if (s1.error) return { state: s1, pos: s1.index };
     // Buffer the first char and update the node's buffer
     const node = s1.nodes[nodeId];
-    const updatedNode = { ...node, buffer: ch } as typeof node;
-    const nodes = s1.nodes.slice();
-    nodes[nodeId] = updatedNode;
-    const s2 = advancePosition({ ...s1, nodes }, ch);
+    const s2 = advancePosition(
+      replaceNode(s1, nodeId, { ...node, buffer: ch } as typeof node),
+      ch,
+    );
     return {
       state: {
         ...s2,
@@ -391,12 +392,13 @@ export function handleNumberValue(
 
   if (isNumberChar) {
     // Append to buffer
-    const updatedNode = { ...node, buffer: buf + ch } as typeof node & {
-      buffer: string;
-    };
-    const nodes = state.nodes.slice();
-    nodes[nodeId] = updatedNode as (typeof state.nodes)[number];
-    const s1 = advancePosition({ ...state, nodes }, ch);
+    const s1 = advancePosition(
+      replaceNode(state, nodeId, {
+        ...state.nodes[nodeId],
+        buffer: buf + ch,
+      } as AstNode),
+      ch,
+    );
     return { state: s1, pos: s1.index };
   }
 

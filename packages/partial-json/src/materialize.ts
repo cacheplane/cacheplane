@@ -1,49 +1,89 @@
 // SPDX-License-Identifier: MIT
-import type { JsonNode, JsonObjectNode, JsonArrayNode } from './types';
+import type { JsonNode } from './types';
 
 /**
- * Cache entry storing the last materialized value and a version fingerprint
- * used to detect whether a subtree has changed.
+ * What the last visit of a node saw. A new entry means the node or something
+ * below it changed, so a parent compares entries instead of its whole subtree.
  */
 interface CacheEntry {
-  version: string;
-  value: unknown;
+  /**
+   * Null for `null` and booleans: completing one changes no value, so it must
+   * not give the containers around it a new reference.
+   */
+  readonly status: JsonNode['status'] | null;
+  /** The text or literal of a primitive. */
+  readonly source: unknown;
+  readonly keys: readonly string[];
+  readonly children: readonly CacheEntry[];
+  readonly value: unknown;
 }
 
 const cache = new WeakMap<JsonNode, CacheEntry>();
+const none: readonly never[] = [];
 
-/**
- * Compute a lightweight version fingerprint for a node.
- * The fingerprint captures enough state to detect any change in the
- * subtree rooted at this node.
- */
-function computeVersion(node: JsonNode): string {
+function sourceOf(node: JsonNode): unknown {
   switch (node.type) {
-    case 'string':
-      return `s:${node.status}:${node.value}`;
     case 'number':
-      return `n:${node.status}:${node.raw}`;
+      return node.raw;
+    case 'string':
     case 'boolean':
-      return `b:${node.value}`;
-    case 'null':
-      return 'null';
-    case 'object': {
-      const obj = node as JsonObjectNode;
-      const parts: string[] = [`o:${obj.status}:${obj.children.size}`];
-      for (const [key, child] of obj.children) {
-        parts.push(`${key}=${computeVersion(child)}`);
-      }
-      return parts.join('|');
-    }
-    case 'array': {
-      const arr = node as JsonArrayNode;
-      const parts: string[] = [`a:${arr.status}:${arr.children.length}`];
-      for (const child of arr.children) {
-        parts.push(computeVersion(child));
-      }
-      return parts.join('|');
-    }
+      return node.value;
+    default:
+      return null;
   }
+}
+
+function visit(node: JsonNode): CacheEntry {
+  const previous = cache.get(node);
+  const status =
+    node.type === 'null' || node.type === 'boolean' ? null : node.status;
+  const source = sourceOf(node);
+  let keys: readonly string[] = none;
+  let children: readonly CacheEntry[] = none;
+  if (node.type === 'object') {
+    keys = [...node.children.keys()];
+    children = Array.from(node.children.values(), visit);
+  } else if (node.type === 'array') children = node.children.map(visit);
+
+  if (
+    previous &&
+    previous.status === status &&
+    previous.source === source &&
+    previous.children.length === children.length &&
+    children.every((child, i) => child === previous.children[i]) &&
+    keys.every((key, i) => key === previous.keys[i])
+  )
+    return previous;
+
+  let value: unknown;
+  switch (node.type) {
+    case 'number':
+      // Complete numbers have a parsed value; streaming ones get best-effort
+      value = node.value !== null ? node.value : Number(node.raw);
+      break;
+    case 'array':
+      value = children.map((child) => child.value);
+      break;
+    case 'object': {
+      const result: Record<string, unknown> = {};
+      keys.forEach((key, i) => {
+        // Do not invoke inherited setters for valid JSON property names.
+        Object.defineProperty(result, key, {
+          value: children[i].value,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      });
+      value = result;
+      break;
+    }
+    default:
+      value = source;
+  }
+  const entry: CacheEntry = { status, source, keys, children, value };
+  cache.set(node, entry);
+  return entry;
 }
 
 /**
@@ -54,50 +94,5 @@ function computeVersion(node: JsonNode): string {
  * in downstream consumers (e.g. Angular signals, React memos).
  */
 export function materialize(node: JsonNode): unknown {
-  const version = computeVersion(node);
-  const cached = cache.get(node);
-  if (cached && cached.version === version) {
-    return cached.value;
-  }
-
-  let value: unknown;
-
-  switch (node.type) {
-    case 'string':
-      value = node.value;
-      break;
-    case 'number':
-      // Complete numbers have a parsed value; streaming ones get best-effort
-      value = node.value !== null ? node.value : Number(node.raw);
-      break;
-    case 'boolean':
-      value = node.value;
-      break;
-    case 'null':
-      value = null;
-      break;
-    case 'object': {
-      const obj = node as JsonObjectNode;
-      const result: Record<string, unknown> = {};
-      for (const [key, child] of obj.children) {
-        // Do not invoke inherited setters for valid JSON property names.
-        Object.defineProperty(result, key, {
-          value: materialize(child),
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-      }
-      value = result;
-      break;
-    }
-    case 'array': {
-      const arr = node as JsonArrayNode;
-      value = arr.children.map((child) => materialize(child));
-      break;
-    }
-  }
-
-  cache.set(node, { version, value });
-  return value;
+  return visit(node).value;
 }

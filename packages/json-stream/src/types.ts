@@ -102,7 +102,24 @@ export interface StreamState {
   complete: boolean;
 }
 
+/**
+ * Work shared by the characters of one `push`. It never leaves the parser:
+ * `push` and `finish` remove it from the state they return.
+ */
+export interface Draft {
+  /** The one copy of the node list this call writes to, made on first write. */
+  nodes: AstNode[] | null;
+  /** Containers this call has already copied, whose lists it may extend. */
+  owned: Set<number>;
+  /**
+   * Containers whose value must be rebuilt. If one is here, so is every
+   * container around it.
+   */
+  dirty: Set<number>;
+}
+
 export interface InternalState extends StreamState {
+  draft?: Draft;
   nextId: number;
   mode: ParseMode;
   stack: number[];

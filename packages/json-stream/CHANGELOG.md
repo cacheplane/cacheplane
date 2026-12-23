@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- `push()` copies the node list once per chunk instead of once per node, and
+  rebuilds each changed container once. Parsing time now grows with the size
+  of the text: a 73 kB document with 1,000 nested records takes about 10 ms
+  instead of several seconds. States, node identity and errors are unchanged.
+
 ## 0.1.1
 
 ### Fixed

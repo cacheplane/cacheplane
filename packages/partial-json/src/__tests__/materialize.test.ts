@@ -145,4 +145,31 @@ describe('materialize', () => {
       expect(items2).not.toBe(items1);
     });
   });
+
+  it('keeps references when only a null or false finishes', () => {
+    const parser = createPartialJsonParser();
+    parser.push('{"a":[f');
+    const before = materialize(parser.root!) as Record<string, unknown>;
+    parser.push('alse');
+    const after = materialize(parser.root!) as Record<string, unknown>;
+    expect(after).toEqual({ a: [false] });
+    expect(after).toBe(before);
+  });
+
+  it('reads each node once, however deep it is nested', () => {
+    const parser = createPartialJsonParser();
+    const depth = 500;
+    parser.push('['.repeat(depth) + '"x"' + ']'.repeat(depth));
+    let node = parser.root!;
+    while (node.type === 'array') node = node.children[0];
+    let reads = 0;
+    Object.defineProperty(node, 'value', {
+      get() {
+        reads += 1;
+        return 'x';
+      },
+    });
+    materialize(parser.root!);
+    expect(reads).toBe(1);
+  });
 });
