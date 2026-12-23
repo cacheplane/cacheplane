@@ -1,12 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 ### Performance
 
 - `materialize()` visits each node once instead of building a text fingerprint
   of every subtree, so deeply nested input no longer costs quadratic time.
   Values and structural sharing are unchanged.
+- Require json-stream ^0.1.2, which parses in time proportional to the text.
 
 ## 0.3.1
 
