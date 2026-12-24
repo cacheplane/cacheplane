@@ -41,6 +41,27 @@ describe('fenced code info string', () => {
     expect(children.map((c) => c.type)).toEqual(['paragraph']);
   });
 
+  it.each(['\u2028', '\u2029'])('keeps Unicode separator %j within a fence line', (separator) => {
+    const meta = `title="a${separator}b"`;
+    const body = `x${separator}y`;
+    for (const marker of ['```', '~~~']) {
+      const input = `${marker}js${separator}${meta}\n${body}\n${marker}\nafter`;
+      for (const chunks of representativePartitions(input)) {
+        expect(parseChunks(chunks)).toEqual([
+          code('js', meta, body),
+          { type: 'paragraph', children: [{ type: 'text', text: 'after' }] },
+        ]);
+      }
+    }
+  });
+
+  it.each(['\u2028', '\u2029', '\r'])('trims %j at the end of a streamed opener', (separator) => {
+    for (const marker of ['```', '~~~']) {
+      const opener = marker + 'js' + separator;
+      expect(parseChunks([opener, '\nx\n', marker])).toEqual([code('js', '', 'x')]);
+    }
+  });
+
   it('is chunk-invariant across representative partitions', () => {
     const input = 'intro\n\n```ts title="a.ts" {2}\nconst a = 1;\nconst b = 2;\n```\nafter';
     const expected = parseChunks([input]);

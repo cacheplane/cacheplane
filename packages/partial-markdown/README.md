@@ -261,7 +261,9 @@ const client = createClient();
 
 The first word of a fenced block's info string becomes `language` (`ts`); the
 rest is kept verbatim, trimmed, in `meta` (`title="client.ts" {3}`). Both are
-empty strings when absent.
+empty strings when absent. Unicode line and paragraph separators (`U+2028`
+and `U+2029`) can separate the language from the metadata. Inside the metadata
+or code, the parser preserves these characters.
 
 Lines indented four or more columns form an indented code block
 (`variant: 'indented'`) with the first four columns removed. As in CommonMark,
