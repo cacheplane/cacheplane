@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.2 — 2026-12-24
+
+### Fixed
+
+- Backtick and tilde fences now parse when the opening line contains a Unicode
+  line separator (`U+2028`) or paragraph separator (`U+2029`). These characters
+  can separate the language from the metadata. The parser preserves them inside
+  the metadata and code, including when the opener arrives in chunks.
+
 ## 0.6.1 — 2026-11-19
 
 ### Fixed
