@@ -16,11 +16,11 @@ export const THEMATIC_BREAK_RE = /^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,}
 export const ATX_HEADING_RE = /^\s{0,3}(#{1,6})(?:\s+(.*?))?\s*#*\s*$/;
 
 /**
- * Matches a fenced code block opener (CommonMark §4.5). capture[1] = '```' or
- * '~~~', capture[2] = trimmed info string. A backtick fence's info string may
- * not contain backticks; a tilde fence's may contain anything.
+ * Matches a fenced code block opener (CommonMark §4.5). Captures 1 and 2 are
+ * the backtick marker and info string, 3 and 4 their tilde equivalents.
+ * Only LF ends a buffered line. A backtick info string also excludes backticks.
  */
-export const FENCE_OPEN_RE = /^\s{0,3}(?:(```)(?!`)[ \t]*([^`]*?)|(~~~)(?!~)[ \t]*(.*?))[ \t]*$/;
+export const FENCE_OPEN_RE = /^\s{0,3}(?:(```)(?!`)([^`\n]*)|(~~~)(?!~)([^\n]*))$/;
 
 export interface FenceOpener {
   marker: '```' | '~~~';
@@ -34,9 +34,10 @@ export function parseFenceOpener(line: string): FenceOpener | null {
   const m = FENCE_OPEN_RE.exec(line);
   if (!m) return null;
   const marker = (m[1] ?? m[3]) as '```' | '~~~';
-  const info = m[2] ?? m[4] ?? '';
-  const split = /^(\S*)[ \t]*(.*)$/.exec(info)!;
-  return { marker, language: split[1]!, meta: split[2]! };
+  const info = (m[2] ?? m[4] ?? '').trim();
+  const boundary = info.search(/\s/);
+  if (boundary === -1) return { marker, language: info, meta: '' };
+  return { marker, language: info.slice(0, boundary), meta: info.slice(boundary).trimStart() };
 }
 
 /** Ordered list marker: capture[1] = digits, capture[2] = '.' or ')'. */
